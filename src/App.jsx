@@ -1,136 +1,250 @@
-import React, { useState } from 'react';
-import { fillExcel } from './fillExcel.js';
-import { fillExcelFromTxtRheometer } from './fillExcelFromTxt.js';
+import { useRef, useState } from 'react';
+import { fillExcel } from './fillExcel';
+import { fillExcelFromTxtRheometer } from './fillExcelFromTxt';
+import { fillAverages } from './fillAverages';
+import './index.css';
 
 export default function App() {
-  const [templateFile, setTemplateFile] = useState(null);
+  const [template, setTemplate] = useState(null);
   const [jsonFile, setJsonFile] = useState(null);
   const [txtFile, setTxtFile] = useState(null);
-  const [status, setStatus] = useState({ type: '', text: '' });
-  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const templateRef = useRef(null);
+  const jsonRef = useRef(null);
+  const txtRef = useRef(null);
+
+  // Кнопка "Очистить всё" показывается, как только выбран хотя бы один файл
+  const hasAnyFile = Boolean(template || jsonFile || txtFile);
+
+  const clearTemplate = () => {
+    setTemplate(null);
+    setStatus('');
+    setError('');
+    if (templateRef.current) templateRef.current.value = '';
+  };
+
+  const clearJson = () => {
+    setJsonFile(null);
+    setStatus('');
+    setError('');
+    if (jsonRef.current) jsonRef.current.value = '';
+  };
+
+  const clearTxt = () => {
+    setTxtFile(null);
+    setStatus('');
+    setError('');
+    if (txtRef.current) txtRef.current.value = '';
+  };
+
+  const handleClearAll = () => {
+    setTemplate(null);
+    setJsonFile(null);
+    setTxtFile(null);
+    setStatus('');
+    setError('');
+    if (templateRef.current) templateRef.current.value = '';
+    if (jsonRef.current) jsonRef.current.value = '';
+    if (txtRef.current) txtRef.current.value = '';
+  };
 
   const handleProcess = async () => {
-    if (!templateFile) {
-      setStatus({ type: 'info', text: 'Выберите Excel-шаблон.' });
+    setError('');
+    setStatus('');
+
+    if (!template) {
+      setError('Выберите Excel-шаблон (.xlsx)');
       return;
     }
     if (!jsonFile && !txtFile) {
-      setStatus({
-        type: 'info',
-        text: 'Выберите хотя бы один источник данных (JSON или TXT).',
-      });
+      setError('Выберите хотя бы один источник данных (JSON или TXT)');
       return;
     }
 
-    setBusy(true);
-    setStatus({ type: 'info', text: 'Обработка данных...' });
-
+    setLoading(true);
     try {
-      let buf = await templateFile.arrayBuffer();
+      const buf = await template.arrayBuffer();
+      let current = buf;
 
       if (jsonFile) {
-        const jsonText = await jsonFile.text();
-        buf = await fillExcel(buf, jsonText);
+        current = await fillExcel(current, await jsonFile.text());
       }
 
       if (txtFile) {
-        const txtBuf = await txtFile.arrayBuffer();
-        const txt = new TextDecoder('windows-1251').decode(txtBuf);
-        buf = await fillExcelFromTxtRheometer(buf, txt);
+        const txt = new TextDecoder('windows-1251').decode(
+          await txtFile.arrayBuffer()
+        );
+        current = await fillExcelFromTxtRheometer(current, txt);
       }
 
-      const blob = new Blob([buf], {
+      // Автоматический расчёт AVE, STDEV, Count по всем заполненным колонкам образцов
+      current = await fillAverages(current);
+
+      const blob = new Blob([current], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = 'QDL.xlsx';
+      document.body.appendChild(a);
       a.click();
+      a.remove();
       URL.revokeObjectURL(url);
 
-      setStatus({ type: 'success', text: 'Готово! Файл QDL.xlsx скачан.' });
+      setStatus('Файл QDL.xlsx сформирован и скачан');
     } catch (e) {
-      console.error(e);
-      setStatus({ type: 'error', text: 'Ошибка: ' + e.message });
+      setError(e?.message || 'Ошибка обработки файлов');
     } finally {
-      setBusy(false);
+      setLoading(false);
     }
   };
 
   return (
-    <div className="app-container">
+    <div className="page">
       <div className="card">
-        <div className="header">
-          <span className="badge">Quality Data Test</span>
-          <h1>Заполнение шаблона</h1>
-          <p className="subtitle">
-            Загрузите Excel-шаблон и источники данных — JSON и/или TXT.
-          </p>
-        </div>
+        <span className="badge">QUALITY DATA TEST</span>
+        <h1 className="title">Заполнение шаблона</h1>
+        <p className="subtitle">
+          Загрузите Excel-шаблон и источники данных — JSON и/или TXT.
+        </p>
 
-        <div className="file-block">
-          <label className="file-label">1. Excel-шаблон (.xlsx)</label>
-          <label className="file-drop">
+        {/* 1. Excel-шаблон */}
+        <div className="field">
+          <label className="field-label">1. Excel-шаблон (.xlsx)</label>
+          <div className="file-box">
+            <span className={`file-name ${template ? 'has-file' : ''}`}>
+              {template ? template.name : 'Файл не выбран'}
+            </span>
+            <div className="file-actions">
+              {template && (
+                <button
+                  type="button"
+                  className="btn-clear-item"
+                  onClick={clearTemplate}
+                  title="Очистить поле"
+                >
+                  Очистить
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-choose"
+                onClick={() => templateRef.current?.click()}
+              >
+                {template ? 'Заменить' : 'Выбрать'}
+              </button>
+            </div>
             <input
+              ref={templateRef}
               type="file"
               accept=".xlsx"
-              onChange={(e) => setTemplateFile(e.target.files?.[0] || null)}
+              className="hidden-input"
+              onChange={(e) => setTemplate(e.target.files?.[0] || null)}
             />
-            {templateFile ? (
-              <span className="file-name">{templateFile.name}</span>
-            ) : (
-              <span className="file-placeholder">Файл не выбран</span>
-            )}
-            <span className="choose-btn">Выбрать</span>
-          </label>
+          </div>
         </div>
 
-        <div className="file-block">
-          <label className="file-label">2. JSON — Данные с Quasar (.json)</label>
-          <label className="file-drop">
+        {/* 2. JSON — Quasar */}
+        <div className="field">
+          <label className="field-label">2. JSON — Данные с Quasar (.json)</label>
+          <div className="file-box">
+            <span className={`file-name ${jsonFile ? 'has-file' : ''}`}>
+              {jsonFile ? jsonFile.name : 'Файл не выбран'}
+            </span>
+            <div className="file-actions">
+              {jsonFile && (
+                <button
+                  type="button"
+                  className="btn-clear-item"
+                  onClick={clearJson}
+                  title="Очистить поле"
+                >
+                  Очистить
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-choose"
+                onClick={() => jsonRef.current?.click()}
+              >
+                {jsonFile ? 'Заменить' : 'Выбрать'}
+              </button>
+            </div>
             <input
+              ref={jsonRef}
               type="file"
               accept=".json"
+              className="hidden-input"
               onChange={(e) => setJsonFile(e.target.files?.[0] || null)}
             />
-            {jsonFile ? (
-              <span className="file-name">{jsonFile.name}</span>
-            ) : (
-              <span className="file-placeholder">Файл не выбран</span>
-            )}
-            <span className="choose-btn">Выбрать</span>
-          </label>
+          </div>
         </div>
 
-        <div className="file-block">
-          <label className="file-label">3. TXT — Данные с Daisy (.txt)</label>
-          <label className="file-drop">
+        {/* 3. TXT — Daisy */}
+        <div className="field">
+          <label className="field-label">3. TXT — Данные с Daisy (.txt)</label>
+          <div className="file-box">
+            <span className={`file-name ${txtFile ? 'has-file' : ''}`}>
+              {txtFile ? txtFile.name : 'Файл не выбран'}
+            </span>
+            <div className="file-actions">
+              {txtFile && (
+                <button
+                  type="button"
+                  className="btn-clear-item"
+                  onClick={clearTxt}
+                  title="Очистить поле"
+                >
+                  Очистить
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-choose"
+                onClick={() => txtRef.current?.click()}
+              >
+                {txtFile ? 'Заменить' : 'Выбрать'}
+              </button>
+            </div>
             <input
+              ref={txtRef}
               type="file"
               accept=".txt"
+              className="hidden-input"
               onChange={(e) => setTxtFile(e.target.files?.[0] || null)}
             />
-            {txtFile ? (
-              <span className="file-name">{txtFile.name}</span>
-            ) : (
-              <span className="file-placeholder">Файл не выбран</span>
-            )}
-            <span className="choose-btn">Выбрать</span>
-          </label>
+          </div>
         </div>
 
-        <button className="process-btn" onClick={handleProcess} disabled={busy}>
-          {busy ? 'Обработка...' : 'Обработать и скачать'}
+        <button
+          type="button"
+          className="btn-primary"
+          onClick={handleProcess}
+          disabled={loading}
+        >
+          {loading ? 'Обработка...' : 'Обработать и скачать'}
         </button>
 
-        {status.text && (
-          <div className={`status ${status.type}`}>{status.text}</div>
+        {hasAnyFile && (
+          <button
+            type="button"
+            className="btn-clear"
+            onClick={handleClearAll}
+          >
+            Очистить всё
+          </button>
         )}
 
-        <div className="footer-note">
+        {error && <div className="msg msg-error">{error}</div>}
+        {status && <div className="msg msg-success">{status}</div>}
+
+        <p className="footer-note">
           Все вычисления происходят локально в браузере и никуда не уходят
-        </div>
+        </p>
       </div>
     </div>
   );
